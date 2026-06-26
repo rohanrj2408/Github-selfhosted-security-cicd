@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars and fill in. Get the runner token right before apply
+# (it expires in ~1 hour).
+
+aws_region    = "ap-south-1"
+project       = "gha-runner"
+instance_type = "t3.small"
+
+github_owner = "your-github-username"
+github_repo  = "gha-selfhosted-security-cicd"
+
+# Settings > Actions > Runners > New self-hosted runner, or:
+#   gh api -X POST repos/<owner>/<repo>/actions/runners/registration-token --jq .token
+github_runner_token = "REPLACE_WITH_FRESH_TOKEN"
+
+runner_labels = "build,deploy"

@@ -1,0 +1,82 @@
+name: CD
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        type: choice
+        options: ["dev", "staging", "production"]
+        default: "dev"
+
+permissions:
+  contents: read
+  id-token: write # OIDC: lets the job assume an AWS role without static keys
+
+concurrency:
+  # Don't let two deploys to the same environment race each other.
+  group: cd-${{ github.event.inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  # A push to main deploys to dev; a manual run deploys wherever you pick.
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.pick.outputs.environment }}
+    steps:
+      - id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "environment=${{ github.event.inputs.environment }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "environment=dev" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: resolve
+    # Gated until the EC2 self-hosted runner is online (see infra/runner).
+    if: ${{ vars.SELF_HOSTED_ENABLED == 'true' }}
+    runs-on: [self-hosted, linux, x64, deploy]
+    # Binds to a GitHub Environment, which is where per-env secrets/vars and
+    # protection rules (e.g. required approval for production) live.
+    environment: ${{ needs.resolve.outputs.environment }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag and push image
+        working-directory: app
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: |
+          IMAGE="${REGISTRY}/${REPOSITORY}:${GITHUB_SHA}"
+          docker build -t "${IMAGE}" .
+          docker push "${IMAGE}"
+          echo "IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
+
+      - name: Deploy to EC2 via SSM
+        env:
+          ENVIRONMENT: ${{ needs.resolve.outputs.environment }}
+        run: |
+          aws ssm send-command \
+            --document-name "AWS-RunShellScript" \
+            --comment "Deploy ${GITHUB_SHA} to ${ENVIRONMENT}" \
+            --targets "Key=tag:Role,Values=app-${ENVIRONMENT}" \
+            --parameters commands="[\
+              \"docker pull ${IMAGE}\",\
+              \"docker rm -f slugifier || true\",\
+              \"docker run -d --name slugifier --restart unless-stopped -p 80:8000 -e APP_ENV=${ENVIRONMENT} ${IMAGE}\"\
+            ]"

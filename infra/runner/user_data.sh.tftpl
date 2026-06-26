@@ -1,0 +1,34 @@
+#!/bin/bash
+# Provision an EC2 host as a GitHub Actions self-hosted runner.
+set -euo pipefail
+
+# Docker, so build/scan/deploy steps have a daemon to talk to.
+dnf update -y
+dnf install -y docker jq tar
+systemctl enable --now docker
+usermod -aG docker ec2-user
+
+RUNNER_DIR=/home/ec2-user/actions-runner
+mkdir -p "$RUNNER_DIR"
+cd "$RUNNER_DIR"
+
+# Always grab the current runner release so the version never goes stale.
+RUNNER_VERSION=$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest | jq -r .tag_name | sed 's/^v//')
+curl -fsSL -o runner.tar.gz \
+  "https://github.com/actions/runner/releases/download/v$${RUNNER_VERSION}/actions-runner-linux-x64-$${RUNNER_VERSION}.tar.gz"
+tar xzf runner.tar.gz
+rm -f runner.tar.gz
+chown -R ec2-user:ec2-user "$RUNNER_DIR"
+
+# Register against the repo (runs as ec2-user; --replace handles re-runs).
+sudo -u ec2-user ./config.sh \
+  --url "https://github.com/${github_owner}/${github_repo}" \
+  --token "${runner_token}" \
+  --name "${runner_name}" \
+  --labels "${runner_labels}" \
+  --unattended \
+  --replace
+
+# Install + start as a systemd service so it survives reboots.
+./svc.sh install ec2-user
+./svc.sh start

@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+# Least privilege by default; jobs that upload SARIF widen it where needed.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: app/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Test
+        run: pytest
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: Audit dependencies for known CVEs (pip-audit)
+        run: pip-audit -r requirements.txt
+
+  dockerfile-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Lint Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: app/Dockerfile
+
+  # Build + image scan run on the EC2 self-hosted runner. Gated on a repo
+  # variable so the workflow stays green before you've provisioned one — set
+  # SELF_HOSTED_ENABLED=true once the runner from infra/runner is online.
+  build-and-scan:
+    needs: [test]
+    if: ${{ vars.SELF_HOSTED_ENABLED == 'true' }}
+    runs-on: [self-hosted, linux, x64, build]
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build image
+        working-directory: app
+        run: docker build -t "slugifier:${GITHUB_SHA}" .
+
+      # We install Trivy from its pinned release rather than using the
+      # trivy-action wrapper: that action's tags were force-pushed to malicious
+      # commits in a March 2026 supply-chain incident, so we don't depend on it.
+      - name: Install Trivy
+        run: |
+          curl -sfL "https://raw.githubusercontent.com/aquasecurity/trivy/v0.71.2/contrib/install.sh" \
+            | sh -s -- -b "${RUNNER_TEMP}/bin" v0.71.2
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
+      - name: Scan image for HIGH/CRITICAL vulns
+        run: |
+          trivy image \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            --format sarif \
+            --output trivy-image.sarif \
+            "slugifier:${GITHUB_SHA}"
+
+      - name: Upload scan results to the Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image

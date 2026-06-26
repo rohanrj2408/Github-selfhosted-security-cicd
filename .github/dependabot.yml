@@ -1,0 +1,23 @@
+version: 2
+updates:
+  # Keep the GitHub Actions we depend on patched — relevant given the supply-chain
+  # risk that motivated pinning Trivy to a release rather than the action.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "pip"
+    directory: "/app"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/app"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "terraform"
+    directory: "/infra/runner"
+    schedule:
+      interval: "weekly"
