@@ -13,11 +13,7 @@ An advanced GitHub Actions setup around a small containerised service:
 The app itself — a tiny FastAPI "slugifier" — is just something real for the
 pipeline to build, scan, and ship.
 
-[![CI](https://github.com/dnyaneshwar2408/gha-selfhosted-security-cicd/actions/workflows/ci.yml/badge.svg)](https://github.com/dnyaneshwar2408/gha-selfhosted-security-cicd/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/dnyaneshwar2408/gha-selfhosted-security-cicd/actions/workflows/codeql.yml/badge.svg)](https://github.com/dnyaneshwar2408/gha-selfhosted-security-cicd/actions/workflows/codeql.yml)
-
-> Replace `dnyaneshwar2408/gha-selfhosted-security-cicd` in the badges with your repo.
-
+[
 ## Workflows
 
 | Workflow      | Runs on        | Does                                                        |
